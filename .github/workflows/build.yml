@@ -1,0 +1,44 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        abi: [arm64-v8a]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Android NDK r27
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          local-cache: true
+
+      - name: Build
+        env:
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+          ABI: ${{ matrix.abi }}
+          API: "26"
+        run: ./build.sh
+
+      - name: Show output
+        run: |
+          file dist/${{ matrix.abi }}/libVkLayer_surface_format.so
+          ls -la dist/${{ matrix.abi }}
+
+      - name: Upload layer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VkLayer_surface_format-${{ matrix.abi }}
+          path: |
+            dist/${{ matrix.abi }}/libVkLayer_surface_format.so
+            dist/${{ matrix.abi }}/VkLayer_surface_format.json
+          if-no-files-found: error
