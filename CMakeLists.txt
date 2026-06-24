@@ -18,5 +18,9 @@ endif()
 target_compile_options(VkLayer_surface_format PRIVATE
     -Wall -Wextra -fvisibility=hidden -O2)
 
+if(ANDROID)
+    target_link_libraries(VkLayer_surface_format PRIVATE log)
+endif()
+
 # Drop the "lib" prefix? No — the loader resolves the exact library_path from
 # the manifest ("./libVkLayer_surface_format.so"), so keep the default name.

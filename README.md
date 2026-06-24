@@ -108,6 +108,45 @@ GAMENATIVE_SF_VERBOSE=1 \
 vulkaninfo | grep -A2 -i "surface formats"
 ```
 
+## Is it getting picked up? (logging & verification)
+
+Two independent signals:
+
+**1. The layer's own logcat output.** The layer logs via Android `liblog`, so it
+shows in logcat regardless of how the guest's stderr is routed. On every instance
+creation it emits one **always-on** line (no flag needed):
+
+```
+adb logcat -s surface_format_layer
+# I/surface_format_layer: ACTIVE: mode=prefer target=rgba8 (intercepting surface formats)
+```
+
+If you see `ACTIVE: …`, the loader found the manifest, the `enable_environment`
+gate passed, and the layer is in the chain. Add `GAMENATIVE_SF_VERBOSE=1` for
+per-call detail (each `force` swap, etc.).
+
+**2. The Vulkan loader's discovery log** — tells you *why* a layer is or isn't
+loaded (manifest path, `library_path` resolution, `enable_environment` result,
+ABI mismatch). Set on the guest process:
+
+```sh
+VK_LOADER_DEBUG=all        # or: layer,error,warn
+```
+
+Then `adb logcat` and look for `VK_LAYER_GAMENATIVE_surface_format` and
+"Insert instance layer" / skip-reason lines.
+
+**Sanity cross-check:** `vkBasalt` (already shipped in GameNative) loads via the
+exact same `implicit_layer.d` + `enable_environment` mechanism. If `ENABLE_VKBASALT=1`
+visibly engages but this layer's `ACTIVE` line never appears, the issue is this
+layer's files/manifest, not the loading path.
+
+### Common reasons it won't pick up
+- `ENABLE_SURFACE_FORMAT_LAYER=1` not set on the guest process (it's gated off by default).
+- Manifest not in `<imagefs>/usr/share/vulkan/implicit_layer.d/`, or its `library_path` doesn't resolve to the `.so`.
+- The layer files weren't unpacked into the imagefs for the graphics driver the container actually selected.
+- Wrong ABI — the `.so` must be `arm64-v8a` (it is).
+
 ## How it works (layer internals)
 
 Standard implicit-layer dispatch: it chains `vkCreateInstance` / `vkCreateDevice`

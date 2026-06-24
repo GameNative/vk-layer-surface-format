@@ -35,6 +35,12 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
+#define SF_LOG_TAG "surface_format_layer"
+
 #ifndef VK_LAYER_EXPORT
 #define VK_LAYER_EXPORT __attribute__((visibility("default")))
 #endif
@@ -74,14 +80,32 @@ const Config& config() {
     return g_config;
 }
 
+// Emit to logcat (Android) and stderr. `force` ignores verbose gating so a
+// single "layer active" line always lands — the smoking gun for pickup.
+void emit(bool force, const char* fmt, va_list ap) {
+    char buf[512];
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+#ifdef __ANDROID__
+    __android_log_print(force ? ANDROID_LOG_WARN : ANDROID_LOG_INFO,
+                        SF_LOG_TAG, "%s", buf);
+#endif
+    fprintf(stderr, "[" SF_LOG_TAG "] %s\n", buf);
+}
+
 void logf(const char* fmt, ...) {
     if (!config().verbose) return;
-    char buf[512];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    emit(false, fmt, ap);
     va_end(ap);
-    fprintf(stderr, "[surface_format_layer] %s\n", buf);
+}
+
+// Always emitted (not gated by verbose) — use sparingly.
+void logAlways(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    emit(true, fmt, ap);
+    va_end(ap);
 }
 
 // ---------------------------------------------------------------------------
@@ -314,7 +338,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* pCreat
 
     std::lock_guard<std::mutex> lock(g_mutex);
     g_instances[dispatchKey(*pInstance)] = data;
-    logf("instance created (mode=%d targetBGRA=%d)", (int)config().mode, (int)config().targetBGRA);
+    static const char* kModeName[] = {"prefer", "filter", "force"};
+    logAlways("ACTIVE: mode=%s target=%s (intercepting surface formats%s)",
+              kModeName[(int)config().mode],
+              config().targetBGRA ? "bgra8" : "rgba8",
+              config().mode == Mode::Force ? " + swapchain create" : "");
     return VK_SUCCESS;
 }
 
