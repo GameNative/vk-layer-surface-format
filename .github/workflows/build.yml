@@ -15,16 +15,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Android NDK r27
+      - name: Resolve NDK
         id: ndk
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -x "$NDK/ndk-build" ]; then
+            echo "Preinstalled NDK not found; falling back to a fresh download." >&2
+            echo "use-action=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Using preinstalled NDK: $NDK"
+            echo "path=$NDK" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Android NDK (fallback)
+        if: steps.ndk.outputs.use-action == 'true'
+        id: ndk_dl
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r27c
-          local-cache: true
+          local-cache: false
 
       - name: Build
         env:
-          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK: ${{ steps.ndk.outputs.path || steps.ndk_dl.outputs.ndk-path }}
           ABI: ${{ matrix.abi }}
           API: "26"
         run: ./build.sh
