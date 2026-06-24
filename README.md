@@ -61,9 +61,13 @@ already holds `vkBasalt.json` / `libbcn_layer.json`:
 <imagefs>/usr/share/vulkan/implicit_layer.d/VkLayer_surface_format.json
 ```
 
-The manifest's `library_path` is `./libVkLayer_surface_format.so` (relative to the
-manifest). If you keep the `.so` in `/usr/lib` instead of beside the manifest, edit
-`library_path` to an absolute path, e.g. `/usr/lib/libVkLayer_surface_format.so`.
+The manifest uses a **bare** `library_path` (`libVkLayer_surface_format.so`, no
+path), exactly like `vkBasalt.json`. The loader resolves a bare filename via the
+normal library search path, so the `.so` must be on it — `/usr/lib` is. (Do **not**
+use `./name` — that resolves relative to the manifest's own directory, so if the
+`.so` isn't sitting in `implicit_layer.d/` the loader silently skips the layer.)
+If you'd rather be explicit, an absolute `library_path` like
+`/usr/lib/libVkLayer_surface_format.so` also works.
 
 ## Enable / use
 
@@ -102,7 +106,9 @@ With the Vulkan SDK's `vulkaninfo`, point the loader at the manifest and confirm
 the surface format list changes:
 
 ```sh
+# bare library_path => the loader searches LD_LIBRARY_PATH, so add dist/ to it
 VK_ADD_LAYER_PATH=$PWD/dist/arm64-v8a \
+LD_LIBRARY_PATH=$PWD/dist/arm64-v8a:$LD_LIBRARY_PATH \
 ENABLE_SURFACE_FORMAT_LAYER=1 GAMENATIVE_SF_MODE=filter GAMENATIVE_SF_TARGET=rgba8 \
 GAMENATIVE_SF_VERBOSE=1 \
 vulkaninfo | grep -A2 -i "surface formats"
