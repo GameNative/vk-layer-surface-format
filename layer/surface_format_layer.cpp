@@ -196,11 +196,15 @@ void applyPreferOrFilter(std::vector<VkSurfaceFormatKHR>& formats) {
     }
     if (preferred.empty()) return;  // nothing to steer toward; leave untouched
 
+    size_t before = formats.size();
     formats.clear();
     formats.insert(formats.end(), preferred.begin(), preferred.end());
     if (config().mode == Mode::Prefer)
         formats.insert(formats.end(), others.begin(), others.end());
     // Mode::Filter keeps only the preferred ones.
+    logf("surface formats: %zu -> %zu (%s; first now 0x%x)", before, formats.size(),
+         config().mode == Mode::Filter ? "filtered" : "reordered",
+         formats.empty() ? 0 : formats.front().format);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL
