@@ -1,0 +1,133 @@
+# vk-layer-surface-format
+
+A tiny **implicit Vulkan layer** that controls which swapchain **surface format**
+an application ends up using — primarily to fix the *red/blue channel swap* tint
+seen with some Android Vulkan drivers/wrappers.
+
+Because it is a Vulkan layer, it sits **above the ICD**, so it works with **every**
+graphics driver/wrapper without rebuilding any of them:
+`wrapper`, `wrapper-leegao`, `wrapper-v2`, `wrapper-legacy`, `turnip`, `vortek`,
+`freedreno`, … one `.so`, all drivers.
+
+> Status: experimental, for device testing.
+
+## What it does
+
+The "wrong colors" problem is a channel-order mismatch: the app/DXVK renders in
+one order (e.g. `B8G8R8A8`) while the WSI scans out the other (`R8G8B8A8`), so red
+and blue come out swapped. This layer fixes that by steering format negotiation —
+**zero-copy**, it never touches pixels.
+
+Three modes (env `GAMENATIVE_SF_MODE`):
+
+| Mode | What it does | Cost |
+|------|--------------|------|
+| `prefer` *(default)* | Reorders `vkGetPhysicalDeviceSurfaceFormats(2)KHR` so the target channel order is **first**. Most apps pick `formats[0]`. | zero-copy |
+| `filter` | Same, but also **hides** the non-target orders so the app *must* use the target. | zero-copy |
+| `force` | Rewrites `VkSwapchainCreateInfoKHR::imageFormat` to the target order at creation. Adds `VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT` + an image-format-list so a view the app makes in its originally-requested format stays valid. | zero-copy |
+
+Target channel order (env `GAMENATIVE_SF_TARGET`): `rgba8` *(default)* or `bgra8`.
+
+`force` requires the driver to support `VK_KHR_swapchain_mutable_format` +
+`VK_KHR_image_format_list` (the GameNative `wrapper` does). If the mutable path
+fails, the layer falls back to the unmodified call so you never lose the swapchain.
+
+## Build
+
+Requires the Android NDK (Vulkan headers, incl. `vulkan/vk_layer.h`, ship in its
+sysroot). Tested with NDK r27.
+
+```bash
+# auto-detects ~/Library/Android/sdk/ndk or set ANDROID_NDK explicitly
+ANDROID_NDK=/path/to/ndk ./build.sh
+```
+
+Output:
+
+```
+dist/arm64-v8a/libVkLayer_surface_format.so
+dist/arm64-v8a/VkLayer_surface_format.json
+```
+
+ABI/API are overridable: `ABI=arm64-v8a API=26 ./build.sh`.
+
+## Install (into a GameNative imagefs)
+
+Drop the two files next to the other implicit layers — the same directory that
+already holds `vkBasalt.json` / `libbcn_layer.json`:
+
+```
+<imagefs>/usr/lib/libVkLayer_surface_format.so
+<imagefs>/usr/share/vulkan/implicit_layer.d/VkLayer_surface_format.json
+```
+
+The manifest's `library_path` is `./libVkLayer_surface_format.so` (relative to the
+manifest). If you keep the `.so` in `/usr/lib` instead of beside the manifest, edit
+`library_path` to an absolute path, e.g. `/usr/lib/libVkLayer_surface_format.so`.
+
+## Enable / use
+
+The layer is **inert unless explicitly enabled** (manifest `enable_environment`).
+Set these env vars for the guest process:
+
+```sh
+ENABLE_SURFACE_FORMAT_LAYER=1     # turn the layer on (required)
+GAMENATIVE_SF_TARGET=rgba8        # rgba8 (default) | bgra8
+GAMENATIVE_SF_MODE=prefer         # prefer (default) | filter | force
+GAMENATIVE_SF_VERBOSE=1           # optional: log decisions to stderr/logcat
+```
+
+To disable without removing the files: `DISABLE_SURFACE_FORMAT_LAYER=1`.
+
+### Wiring into GameNative
+
+In `XServerScreen.kt`, where the other wrapper env vars are set, drive it from a
+container config key (mirroring `WRAPPER_RESOURCE_TYPE`, etc.):
+
+```kotlin
+val surfaceFormat = graphicsDriverConfig.get("surfaceFormat", "BGRA8")
+if (!surfaceFormat.equals("BGRA8", true)) {
+    envVars.put("ENABLE_SURFACE_FORMAT_LAYER", "1")
+    envVars.put("GAMENATIVE_SF_TARGET", "rgba8")
+    envVars.put("GAMENATIVE_SF_MODE", "prefer")
+}
+```
+
+(Ensure the layer files are unpacked into the imagefs for whichever graphics
+driver the container selects.)
+
+## Quick test outside GameNative
+
+With the Vulkan SDK's `vulkaninfo`, point the loader at the manifest and confirm
+the surface format list changes:
+
+```sh
+VK_ADD_LAYER_PATH=$PWD/dist/arm64-v8a \
+ENABLE_SURFACE_FORMAT_LAYER=1 GAMENATIVE_SF_MODE=filter GAMENATIVE_SF_TARGET=rgba8 \
+GAMENATIVE_SF_VERBOSE=1 \
+vulkaninfo | grep -A2 -i "surface formats"
+```
+
+## How it works (layer internals)
+
+Standard implicit-layer dispatch: it chains `vkCreateInstance` / `vkCreateDevice`
+to capture the next-level `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr`, keeps a
+small dispatch table keyed by the loader dispatch pointer, and intercepts exactly:
+
+- `vkGetPhysicalDeviceSurfaceFormatsKHR` / `…2KHR` — reorder/filter (prefer, filter)
+- `vkCreateSwapchainKHR` — mutable-format override (force)
+
+Everything else passes straight through.
+
+## Roadmap / extension points
+
+This is structured so a **post-processing pass** (shaders) can be added at the
+`vkCreateSwapchainKHR` / `vkQueuePresentKHR` boundary — intercept present, run a
+fullscreen pass into the swapchain image, then present. Note that any real shader
+effect requires one render pass (it is *not* zero-copy); the zero-copy property of
+this layer applies only to the channel-order fix. For a full ReShade-style pipeline
+today, GameNative already ships `vkBasalt`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
