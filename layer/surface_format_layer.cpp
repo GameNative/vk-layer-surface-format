@@ -53,7 +53,11 @@ namespace {
 enum class Mode { Prefer, Filter, Force };
 
 struct Config {
-    Mode mode = Mode::Prefer;
+    // Default is Filter, not Prefer: DXVK (and others) pick a surface format
+    // from their OWN priority list filtered by support, ignoring the order the
+    // surface advertises. Merely reordering (Prefer) therefore changes nothing
+    // for DXVK. Filter removes the non-target order so the app cannot pick it.
+    Mode mode = Mode::Filter;
     bool targetBGRA = false;  // false => RGBA order, true => BGRA order
     bool verbose = false;
 };
@@ -67,9 +71,9 @@ void loadConfig() {
     else g_config.targetBGRA = false;  // default rgba8
 
     const char* mode = std::getenv("GAMENATIVE_SF_MODE");
-    if (mode && strcasecmp(mode, "filter") == 0) g_config.mode = Mode::Filter;
+    if (mode && strcasecmp(mode, "prefer") == 0) g_config.mode = Mode::Prefer;
     else if (mode && strcasecmp(mode, "force") == 0) g_config.mode = Mode::Force;
-    else g_config.mode = Mode::Prefer;
+    else g_config.mode = Mode::Filter;  // default
 
     const char* v = std::getenv("GAMENATIVE_SF_VERBOSE");
     g_config.verbose = v && std::atoi(v) != 0;
